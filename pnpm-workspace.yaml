@@ -57,7 +57,7 @@ catalogs:
     "@wdio/types": 10.2.0
     "@wdio/utils": 10.2.0
     "@wdio/visual-service": 11.1.0
-    electron: 45.8.2
+    electron: 45.8.3
     electron-builder: 26.18.0
     webdriverio: 10.2.0
   minimum:
