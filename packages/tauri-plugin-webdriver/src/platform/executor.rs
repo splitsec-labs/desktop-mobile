@@ -2062,3 +2062,74 @@ fn webdriver_cookie_to_tauri(cookie: &Cookie) -> TauriCookie<'static> {
 
   builder.build()
 }
+
+/// The script the page runs for a driver command: `script` in the selected frame, returning an
+/// exception as `{ __wdio_error }` for [`script_result`]. An exception that escapes the script also
+/// fires `error` on the page's `window`, and the app under test handles it as one of its own.
+pub fn driver_script(script: &str, frame_context: &[FrameId]) -> String {
+  let script = wrap_script_for_frame_context(script, frame_context);
+  // A try statement keeps the script's completion value, which is its result.
+  format!("try {{\n{script}\n}} catch (e) {{ ({{ __wdio_error: String(e) }}); }}")
+}
+
+/// Reads what a [`driver_script`] returned.
+pub fn script_result(value: Value) -> Result<Value, WebDriverErrorResponse> {
+  reported_failure(value).map(|value| serde_json::json!({ "success": true, "value": value }))
+}
+
+/// Turns a failure a wrapper reported as `{ __wdio_error }` into its W3C error.
+pub fn reported_failure(result: Value) -> Result<Value, WebDriverErrorResponse> {
+  match result.get("__wdio_error").and_then(Value::as_str) {
+    Some(message) => Err(WebDriverErrorResponse::javascript_error(message, None)),
+    None => Ok(result),
+  }
+}
+
+#[cfg(test)]
+mod driver_script_tests {
+  use serde_json::json;
+
+  use super::*;
+
+  #[test]
+  fn catches_what_the_script_throws() {
+    assert_eq!(
+      driver_script("document.title // the title", &[]),
+      "try {\ndocument.title // the title\n} catch (e) { ({ __wdio_error: String(e) }); }"
+    );
+  }
+
+  #[test]
+  fn catches_what_entering_the_frame_throws() {
+    let script = driver_script("document.title", &[FrameId::Index(0)]);
+    let entering = script.find("throw new Error('no such frame');").unwrap();
+    assert!(script.starts_with("try {"));
+    assert!(entering < script.rfind("} catch (e) {").unwrap());
+  }
+
+  #[test]
+  fn script_result_turns_an_exception_into_its_w3c_error() {
+    let stale = json!({ "__wdio_error": "Error: stale element reference" });
+    assert_eq!(script_result(stale).unwrap_err().error, "stale element reference");
+
+    let other = script_result(json!({ "__wdio_error": "TypeError: x is null" })).unwrap_err();
+    assert_eq!(other.error, "javascript error");
+    assert_eq!(other.message, "TypeError: x is null");
+  }
+
+  #[test]
+  fn script_result_keeps_a_value() {
+    for value in [Value::Null, json!("text"), json!({ "__wd_success": false, "__wd_error": "e" })] {
+      assert_eq!(script_result(value.clone()).unwrap(), json!({ "success": true, "value": value }));
+    }
+  }
+
+  #[test]
+  fn reported_failure_turns_a_wrappers_failure_into_the_w3c_error() {
+    let error = reported_failure(json!({ "__wdio_error": "stale element reference" })).unwrap_err();
+    assert_eq!(error.error, "stale element reference");
+
+    let result = json!({ "ok": true, "value": 1 });
+    assert_eq!(reported_failure(result.clone()).unwrap(), result);
+  }
+}

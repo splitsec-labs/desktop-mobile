@@ -28,7 +28,7 @@ use windows_core::BOOL;
 
 use crate::platform::alert_state::{AlertState, AlertStateManager, AlertType, PendingAlert};
 use crate::platform::{
-  deserialize_arg_js, script_result_refs_js, wrap_script_for_frame_context, FrameId,
+  deserialize_arg_js, driver_script, script_result, script_result_refs_js, FrameId,
   PlatformExecutor, PrintOptions,
 };
 use crate::server::response::WebDriverErrorResponse;
@@ -149,7 +149,7 @@ impl<R: Runtime + 'static> WindowsExecutor<R> {
   ) -> Result<Value, WebDriverErrorResponse> {
     let (tx, rx) = oneshot::channel();
     let script_preview: String = script.chars().take(100).collect();
-    let script_owned = wrap_script_for_frame_context(script, frame_context);
+    let script_owned = driver_script(script, frame_context);
 
     let tx = Arc::new(std::sync::Mutex::new(Some(tx)));
 
@@ -202,10 +202,7 @@ impl<R: Runtime + 'static> WindowsExecutor<R> {
 
     let timeout = std::time::Duration::from_millis(self.timeouts.script_ms);
     match tokio::time::timeout(timeout, rx).await {
-      Ok(Ok(Ok(value))) => Ok(serde_json::json!({
-          "success": true,
-          "value": value
-      })),
+      Ok(Ok(Ok(value))) => script_result(value),
       Ok(Ok(Err(error))) => Err(WebDriverErrorResponse::javascript_error(&error, None)),
       Ok(Err(_)) => {
         tracing::error!("Channel closed unexpectedly during script execution");

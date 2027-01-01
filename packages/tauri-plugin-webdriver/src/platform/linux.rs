@@ -14,8 +14,8 @@ use webkit2gtk::{
 
 use crate::platform::alert_state::{AlertStateManager, AlertType, PendingAlert};
 use crate::platform::{
-  deserialize_arg_js, script_result_refs_js, wrap_script_for_frame_context, FrameId,
-  PlatformExecutor, PrintOptions,
+  deserialize_arg_js, driver_script, script_result, script_result_refs_js,
+  wrap_script_for_frame_context, FrameId, PlatformExecutor, PrintOptions,
 };
 use crate::server::response::WebDriverErrorResponse;
 use crate::webdriver::Timeouts;
@@ -207,7 +207,7 @@ impl<R: Runtime + 'static> PlatformExecutor<R> for LinuxExecutor<R> {
 
   async fn evaluate_js_raw(&self, script: &str) -> Result<Value, WebDriverErrorResponse> {
     let (tx, rx) = oneshot::channel();
-    let script_owned = wrap_script_for_frame_context(script, &self.frame_context);
+    let script_owned = driver_script(script, &self.frame_context);
 
     let result = self.window.with_webview(move |webview| {
       let webview = webview.inner().clone();
@@ -239,10 +239,7 @@ impl<R: Runtime + 'static> PlatformExecutor<R> for LinuxExecutor<R> {
 
     let timeout = std::time::Duration::from_millis(self.timeouts.script_ms);
     match tokio::time::timeout(timeout, rx).await {
-      Ok(Ok(Ok(value))) => Ok(serde_json::json!({
-          "success": true,
-          "value": value
-      })),
+      Ok(Ok(Ok(value))) => script_result(value),
       Ok(Ok(Err(error))) => Err(WebDriverErrorResponse::javascript_error(&error, None)),
       Ok(Err(_)) => Err(WebDriverErrorResponse::unknown_error("Channel closed")),
       Err(_) => Err(WebDriverErrorResponse::script_timeout()),

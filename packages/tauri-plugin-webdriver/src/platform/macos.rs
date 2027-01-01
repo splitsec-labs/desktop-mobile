@@ -24,8 +24,8 @@ use tokio::sync::oneshot;
 use crate::eval_channel::EvalResultRegistry;
 use crate::platform::alert_state::{AlertState, AlertStateManager, AlertType, PendingAlert};
 use crate::platform::{
-  deserialize_arg_js, script_result_refs_js, wrap_script_for_frame_context, FrameId,
-  PlatformExecutor, PrintOptions,
+  deserialize_arg_js, driver_script, reported_failure, script_result, script_result_refs_js,
+  FrameId, PlatformExecutor, PrintOptions,
 };
 use crate::server::response::WebDriverErrorResponse;
 use crate::webdriver::Timeouts;
@@ -197,7 +197,7 @@ impl<R: Runtime + 'static> PlatformExecutor<R> for MacOSExecutor<R> {
 
   async fn evaluate_js_raw(&self, script: &str) -> Result<Value, WebDriverErrorResponse> {
     let (tx, rx) = oneshot::channel();
-    let script_owned = wrap_script_for_frame_context(script, &self.frame_context);
+    let script_owned = driver_script(script, &self.frame_context);
 
     let result = self.window.with_webview(move |webview| unsafe {
       let wk_webview: &WKWebView = &*webview.inner().cast();
@@ -232,10 +232,7 @@ impl<R: Runtime + 'static> PlatformExecutor<R> for MacOSExecutor<R> {
 
     let timeout = std::time::Duration::from_millis(self.timeouts.script_ms);
     match tokio::time::timeout(timeout, rx).await {
-      Ok(Ok(Ok(value))) => Ok(serde_json::json!({
-          "success": true,
-          "value": value
-      })),
+      Ok(Ok(Ok(value))) => script_result(value),
       Ok(Ok(Err(error))) => Err(WebDriverErrorResponse::javascript_error(&error, None)),
       Ok(Err(_)) => Err(WebDriverErrorResponse::unknown_error("Channel closed")),
       Err(_) => Err(WebDriverErrorResponse::script_timeout()),
@@ -913,19 +910,9 @@ fn direct_eval_wrapper(
   )
 }
 
-/// Turns the wrapper's own failure into the error Linux and Windows would return.
-fn reported_failure(result: Value) -> Result<Value, WebDriverErrorResponse> {
-  match result.get("__wdio_error").and_then(Value::as_str) {
-    Some(message) => Err(WebDriverErrorResponse::javascript_error(message, None)),
-    None => Ok(result),
-  }
-}
-
 #[cfg(test)]
 mod tests {
-  use serde_json::json;
-
-  use super::{async_script_as_promise, reported_failure};
+  use super::async_script_as_promise;
 
   #[test]
   fn async_script_as_promise_passes_the_arguments_then_done() {
@@ -935,14 +922,5 @@ mod tests {
     assert!(body.contains("return new Promise(function (done) {"));
     assert!(body.contains("__args.push(done);"));
     assert!(body.contains("(function () { arguments[1](arguments[0] * 2) }).apply(null, __args);"));
-  }
-
-  #[test]
-  fn reported_failure_turns_the_wrappers_failure_into_the_w3c_error() {
-    let error = reported_failure(json!({ "__wdio_error": "stale element reference" })).unwrap_err();
-    assert_eq!(error.error, "stale element reference");
-
-    let result = json!({ "ok": true, "value": 1 });
-    assert_eq!(reported_failure(result.clone()).unwrap(), result);
   }
 }
